@@ -16,7 +16,7 @@ If I didn't care about memory footprint at all, all cron tokens could be represe
 
 This overlap of possible token representations implies a need for a normal form, in which we will store tokens that represent the same semantics but came in a different form - e.g. minutes written as `*` vs `0-59`.
 
-I implemented some normalization - the kind that shows up the most - so full ranges normalize to wildcards, ranges over a single element (`6-6`) normalize to a literal (`6`), and lists containing a wildcard (`1,*,5`, or `1,0-59,5` after its full range normalizes) collapse into a wildcard.
+I implemented some normalization - the kind that shows up the most - so full ranges normalize to wildcards, ranges over a single element (`6-6`) normalize to a literal (`6`), and lists containing a wildcard (`1,*,5`, or `1,0-59,5` after its full range normalizes) collapse into a wildcard. A stepped range ending at the field's maximum is printed in its short form (`10-59/25` as `10/25`); without a step, the end stays (`10-59`), since a bare `10` would mean the single value.
 
 Other such cases could be found - single-element lists could be normalized to literals too, or parts of lists that are consecutive could be normalized to ranges (and those could then be queried for overlaps, merged, and possibly the whole list could normalize to a single range or even a wildcard). Those I didn't bother with, as that would go beyond what typical cron parsers do.
 
