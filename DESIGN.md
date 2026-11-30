@@ -112,11 +112,11 @@ The `Expression` part is also where possible errors are short-circuited and dele
 ## Slim `Expression`
 
 The search only ever needs the masks, so `Expression` doesn't keep the parsed tokens. It stores:
-- the normalized text of the expression (e.g. `*/15 9-17 * * 1-5`),
+- the normalized text of the expression (e.g. `*/15 9-17 * * 1-5`), as a `Box<str>`,
 - one mask per field,
 - a flag saying whether both day fields are restricted (for the day rule).
 
-That brings the struct from 168 bytes (five `Token`s plus the masks) down to 72, plus the text on the heap.
+That brings the struct from 168 bytes (five `Token`s plus the masks) down to 64, plus the text on the heap. The text is a `Box<str>` rather than a `String`: it never changes after parsing, so it needs no spare capacity - the box is just a pointer and a length (16 bytes instead of 24), and its heap allocation is exactly as long as the text.
 
 The text is still needed, because masks lose the structure of a field - `*/15` and `0,15,30,45` produce the same mask. It serves three things:
 - `Display` simply prints it,

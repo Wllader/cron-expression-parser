@@ -10,7 +10,7 @@ use chrono::{DateTime as ChronoDt, Datelike, NaiveDateTime, Timelike, Utc};
 type DateTime = ChronoDt<Utc>;
 
 pub struct Expression {
-    text: String,
+    text: Box<str>,
     month: Mask<Month>,
     day_of_month: Mask<DayOfMonth>,
     day_of_week: Mask<DayOfWeek>,
@@ -21,7 +21,7 @@ pub struct Expression {
 
 impl Expression {
     fn new(
-        text: impl Into<String>,
+        text: impl Into<Box<str>>,
         minute: &cron::Token<Minute>,
         hour: &cron::Token<Hour>,
         day_of_month: &cron::Token<DayOfMonth>,
