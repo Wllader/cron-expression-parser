@@ -215,7 +215,15 @@ mod operations {
     }
 
     #[test]
-    fn display_of_range_from_start_is_expanded() {
-        assert_eq!(tok::<Minute>("10/25").unwrap().to_string(), "10-59/25");
+    fn display_of_stepped_range_to_max_is_shortened() {
+        assert_eq!(tok::<Minute>("10/25").unwrap().to_string(), "10/25");
+        assert_eq!(tok::<Minute>("10-59/25").unwrap().to_string(), "10/25");
+        assert_eq!(tok::<DayOfMonth>("5-31/7").unwrap().to_string(), "5/7");
+    }
+
+    #[test]
+    fn display_of_unstepped_range_to_max_keeps_its_end() {
+        assert_eq!(tok::<Minute>("10-59").unwrap().to_string(), "10-59");
+        assert_eq!(tok::<DayOfMonth>("29-31").unwrap().to_string(), "29-31");
     }
 }
