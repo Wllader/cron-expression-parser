@@ -25,6 +25,10 @@ for t in expr.upcoming_since(since).take(3) {      // 12:05, 12:10, 12:15
 
 For the reasoning behind the implementation, see [DESIGN.md](DESIGN.md).
 
+A slimmer and faster variant lives on the [`stable-slim`](https://github.com/Wllader/cron-expression-parser/tree/stable-slim) branch:
+`Expression` keeps only the normalized text and the field masks, and the search
+jumps through days using a per-month day mask.
+
 ## Requirements
 
 - [rustup](https://rustup.rs/)
