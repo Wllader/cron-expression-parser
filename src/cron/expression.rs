@@ -1,40 +1,69 @@
 use crate::cron;
+use crate::cron::mask::Mask;
+use crate::cron::cursor::Cursor;
 use crate::cron::{DayOfMonth, DayOfWeek, Hour, Minute, Month, TimeElement};
-use crate::cron::schedule::{Cursor, Schedule};
 use std::iter::FusedIterator;
 use std::str::FromStr;
 use std::fmt::{Display, Write};
-use chrono::{DateTime as ChronoDt, Datelike, Timelike, Utc};
+use chrono::{DateTime as ChronoDt, Datelike, NaiveDateTime, Timelike, Utc};
 
 type DateTime = ChronoDt<Utc>;
 
-#[derive(Debug)]
 pub struct Expression {
-    minute: cron::Token<Minute>,
-    hour: cron::Token<Hour>,
-    day_of_month: cron::Token<DayOfMonth>,
-    month: cron::Token<Month>,
-    day_of_week: cron::Token<DayOfWeek>,
-    schedule: Schedule,
+    text: String,
+    month: Mask<Month>,
+    day_of_month: Mask<DayOfMonth>,
+    day_of_week: Mask<DayOfWeek>,
+    hour: Mask<Hour>,
+    minute: Mask<Minute>,
+    both_days_specified: bool
 }
 
 impl Expression {
-    pub fn minute(&self) -> cron::Token<Minute> { self.minute.clone() }
-    pub fn hour(&self) -> cron::Token<Hour> { self.hour.clone() }
-    pub fn day_of_month(&self) -> cron::Token<DayOfMonth> { self.day_of_month.clone() }
-    pub fn month(&self) -> cron::Token<Month> { self.month.clone() }
-    pub fn day_of_week(&self) -> cron::Token<DayOfWeek> { self.day_of_week.clone() }
+    fn new(
+        text: impl Into<String>,
+        minute: &cron::Token<Minute>,
+        hour: &cron::Token<Hour>,
+        day_of_month: &cron::Token<DayOfMonth>,
+        month: &cron::Token<Month>,
+        day_of_week: &cron::Token<DayOfWeek>,
+    ) -> Self {
+        Expression {
+            text: text.into(),
+            month: month.mask(),
+            day_of_month: day_of_month.mask(),
+            day_of_week: day_of_week.mask(),
+            hour: hour.mask(),
+            minute: minute.mask(),
+            both_days_specified: !day_of_month.is_wildcard() && !day_of_week.is_wildcard(),
+        }
+    }
+
+    fn expr_part(&self, index: usize) -> &str {
+        self.text.split_ascii_whitespace().nth(index).unwrap()
+    }
+
+    fn minute_expr(&self) -> &str { self.expr_part(0) }
+    fn hour_expr(&self) -> &str { self.expr_part(1) }
+    fn day_of_month_expr(&self) -> &str { self.expr_part(2) }
+    fn month_expr(&self) -> &str { self.expr_part(3) }
+    fn day_of_week_expr(&self) -> &str { self.expr_part(4) }
+
+    pub fn minute(&self) -> cron::Token<Minute> { self.minute_expr().parse().unwrap() }
+    pub fn hour(&self) -> cron::Token<Hour> { self.hour_expr().parse().unwrap() }
+    pub fn day_of_month(&self) -> cron::Token<DayOfMonth> { self.day_of_month_expr().parse().unwrap() }
+    pub fn month(&self) -> cron::Token<Month> { self.month_expr().parse().unwrap() }
+    pub fn day_of_week(&self) -> cron::Token<DayOfWeek> { self.day_of_week_expr().parse().unwrap() }
 
     pub fn json_val_sets(&self) -> String {
-        let sch = &self.schedule;
         let mut b = String::new();
 
         writeln!(b, "{{").expect("Writing to a String can't fail");
-        writeln!(b, "  \"minute\": {:?},", sch.minute.to_vec()).unwrap();
-        writeln!(b, "  \"hour\": {:?},", sch.hour.to_vec()).unwrap();
-        writeln!(b, "  \"dayOfMonth\": {:?},", sch.monthday.to_vec()).unwrap();
-        writeln!(b, "  \"month\": {:?},", sch.month.to_vec()).unwrap();
-        writeln!(b, "  \"dayOfWeek\": {:?}", sch.weekday.to_vec()).unwrap();
+        writeln!(b, "  \"minute\": {:?},", self.minute.to_vec()).unwrap();
+        writeln!(b, "  \"hour\": {:?},", self.hour.to_vec()).unwrap();
+        writeln!(b, "  \"dayOfMonth\": {:?},", self.day_of_month.to_vec()).unwrap();
+        writeln!(b, "  \"month\": {:?},", self.month.to_vec()).unwrap();
+        writeln!(b, "  \"dayOfWeek\": {:?}", self.day_of_week.to_vec()).unwrap();
         writeln!(b, "}}").unwrap();
 
         b
@@ -42,14 +71,12 @@ impl Expression {
 
     const SEARCH_GAP_YEARS: u8 = 8;
     pub fn next_since(&self, since: DateTime) -> Option<DateTime> {
-        let sch = &self.schedule;
-
         let limit = since.year() + Self::SEARCH_GAP_YEARS as i32;
         let mut cursor = since.naive_utc().next_minute()?;
 
         while cursor.year() <= limit {
             //? MONTH
-            let Some(m) = sch.month.next_in(cursor.month() as u8) else {
+            let Some(m) = self.month.next_in(cursor.month() as u8) else {
                 cursor = cursor.next_year()?;
                 continue;
             };
@@ -59,13 +86,13 @@ impl Expression {
             }
 
             //? DAY
-            if !sch.day_matches(cursor) {
+            if !self.day_matches(cursor) {
                 cursor = cursor.next_day()?;
                 continue;
             }
 
             //? HOUR
-            let Some(h) = sch.hour.next_in(cursor.hour() as u8) else {
+            let Some(h) = self.hour.next_in(cursor.hour() as u8) else {
                 cursor = cursor.next_day()?;
                 continue;
             };
@@ -74,13 +101,20 @@ impl Expression {
             };
 
             //? MINUTE
-            let Some(m) = sch.minute.next_in(cursor.minute() as u8) else {
+            let Some(m) = self.minute.next_in(cursor.minute() as u8) else {
                 cursor = cursor.next_hour()?;
                 continue;
             };
             return Some(cursor.with_minute(m.into())?.and_utc());
         }
         None
+    }
+
+    fn day_matches(&self, t: NaiveDateTime) -> bool {
+        let md = self.day_of_month.contains(t.day() as u8);
+        let wd = self.day_of_week.contains(t.weekday().num_days_from_sunday() as u8);
+
+        if self.both_days_specified { md || wd } else { md && wd }
     }
 
     pub fn next(&self) -> Option<DateTime> {
@@ -94,29 +128,25 @@ impl Expression {
     pub fn upcoming(&self) -> Upcoming<'_> {
         self.upcoming_since(Utc::now())
     }
-
-    pub(super) fn has_possible_date(&self) -> bool {
-        let months = self.schedule.month;
-        let days = self.schedule.monthday;
-
-        let longest = if months.intersects(Month::MASK_31) { 31 }
-            else if months.intersects(Month::MASK_30) { 30 }
-            else if !months.is_empty() { 29 }
-            else { return false; };
-
-        days.first().is_some_and(|d| d.get() <= longest)
-    }
 }
 
 impl Display for Expression {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {} {} {} {}",
-            self.minute,
-            self.hour,
-            self.day_of_month,
-            self.month,
-            self.day_of_week
-        )
+        write!(f, "{}", self.text)
+    }
+}
+
+impl std::fmt::Debug for Expression {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Expression")
+            .field("text", &self.text)
+            .field("minute", &self.minute())
+            .field("hour", &self.hour())
+            .field("day_of_month", &self.day_of_month())
+            .field("month", &self.month())
+            .field("day_of_week", &self.day_of_week())
+            .field("both_days_specified", &self.both_days_specified)
+            .finish()
     }
 }
 
@@ -135,10 +165,10 @@ impl FromStr for Expression {
             return Err(cron::Error::WrongFieldCount);
         }
 
-        let schedule = Schedule::new(&minute, &hour, &day_of_month, &month, &day_of_week);
-        let expr = Self { minute, hour, day_of_month, month, day_of_week, schedule };
+        let expr_name = format!("{minute} {hour} {day_of_month} {month} {day_of_week}");
+        let expr = Self::new(expr_name, &minute, &hour, &day_of_month, &month, &day_of_week);
 
-        if expr.day_of_week.is_wildcard() && !expr.has_possible_date() {
+        if day_of_week.is_wildcard() && !has_possible_date(&expr) {
             return Err(cron::Error::ImpossibleDate)
         }
 
@@ -149,6 +179,18 @@ impl FromStr for Expression {
 fn next_token<'a, T: TimeElement>(fields: &mut impl Iterator<Item = &'a str>)
     -> Result<cron::Token<T>, cron::Error> {
     fields.next().ok_or(cron::Error::WrongFieldCount)?.parse()
+}
+
+pub(super) fn has_possible_date(expr: &Expression) -> bool {
+    let months = expr.month;
+    let days = expr.day_of_month;
+
+    let longest = if months.intersects(Month::MASK_31) { 31 }
+        else if months.intersects(Month::MASK_30) { 30 }
+        else if !months.is_empty() { 29 }
+        else { return false; };
+
+    days.first().is_some_and(|d| d.get() <= longest)
 }
 
 #[derive(Debug, Clone)]

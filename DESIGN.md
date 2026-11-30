@@ -30,7 +30,7 @@ If I didn't care about memory footprint at all, all cron tokens could be represe
 
 This overlap of possible token representations implies a need for a normal form, in which we will store tokens that represent the same semantics but came in a different form - e.g. minutes written as `*` vs `0-59`.
 
-I implemented some normalization - the kind that shows up the most - so full ranges normalize to wildcards, ranges over a single element (`6-6`) normalize to a literal (`6`), and lists containing a wildcard (`1,*,5`, or `1,0-59,5` after its full range normalizes) collapse into a wildcard.
+I implemented some normalization - the kind that shows up the most - so full ranges normalize to wildcards, ranges over a single element (`6-6`) normalize to a literal (`6`), and lists containing a wildcard (`1,*,5`, or `1,0-59,5` after its full range normalizes) collapse into a wildcard. A stepped range ending at the field's maximum is printed in its short form (`10-59/25` as `10/25`); without a step, the end stays (`10-59`), since a bare `10` would mean the single value.
 
 Other such cases could be found - single-element lists could be normalized to literals too, or parts of lists that are consecutive could be normalized to ranges (and those could then be queried for overlaps, merged, and possibly the whole list could normalize to a single range or even a wildcard). Those I didn't bother with, as that would go beyond what typical cron parsers do.
 
@@ -59,7 +59,7 @@ Days are the exception - they are stepped one at a time. Day-of-month and day-of
 
 Iterating over minutes with roll-over would work, but an 8-year search could take over 4 million steps. With jumps, a typical search takes a handful of steps, and even the worst case (stepping through days) stays in the low thousands.
 
-My approach is often to build a nice-to-use API from the ground up, which makes implementing algorithms easier down the line. The `next_since` function is such an example - the `Cursor` trait provides the calendar jumps, `Schedule` the masks, and the loop itself reads almost like the description above.
+My approach is often to build a nice-to-use API from the ground up, which makes implementing algorithms easier down the line. The `next_since` function is such an example - the `Cursor` trait provides the calendar jumps, the masks stored in `Expression` answer the "next allowed value" questions, and the loop itself reads almost like the description above.
 
 The 8-year search limit is not arbitrary - it is the smallest safe one. The longest gap between two occurrences of a valid date is February 29 across a non-leap century year: 2096 to 2104, exactly 8 years. The limit could be made configurable (an env variable or a config file, if actual deployment should happen), but anything lower than 8 would break expressions like `0 0 29 2 *`.
 
@@ -75,13 +75,13 @@ The either-one case surprises people, so an example. Starting from December 1st,
 | `0 0 * * 5` | Fri 4 Dec, Fri 11 Dec, Fri 18 Dec, ... | only day-of-week is restricted |
 | `0 0 13 * 5` | Fri 4 Dec, Fri 11 Dec, Sun 13 Dec, Fri 18 Dec, ... | both restricted - the 13th **or** any Friday, not "Friday the 13th" |
 
-This behaviour is implemented in `Schedule::day_matches`.
+This behaviour is implemented in `Expression::day_matches`.
 
 ## Rejecting impossible dates at parse time
 
 Some expressions are syntactically valid but can never fire, e.g. `0 0 30 2 *` (February 30th). Those are rejected right away with `cron::Error::ImpossibleDate`, instead of letting every `next_since` call search the full 8 years and return `None`.
 
-The check (`Expression::has_possible_date`) works on the masks: it finds the longest month the month field allows (31, 30 or 29 days - February counted with its leap day) and checks that the smallest allowed day-of-month fits into it.
+The check (`has_possible_date`) works on the masks: it finds the longest month the month field allows (31, 30 or 29 days - February counted with its leap day) and checks that the smallest allowed day-of-month fits into it.
 
 It only runs when day-of-week is a wildcard. When day-of-week is restricted and day-of-month is not, any day of month is allowed; when both are restricted, the either-one rule applies and some matching weekday always comes. So `0 0 30 2 1` is valid - it fires on every Monday in February.
 
@@ -89,9 +89,27 @@ Parsing is handled through `FromStr` implemented on both `Token` and `Expression
 
 The former takes care of the normalization described earlier and produces errors on invalid input.
 
-The latter binds the parsed tokens together in an expression structure, together with a `Schedule` struct composed of masks for each field - if we chose the bool-array alternative, keeping the masks from the get-go would be more memory demanding, but storing a few `u64`s is quite alright and we don't need to manage a lazy-loading mechanism.
+The latter turns the parsed tokens into the compact form described below - the normalized text and one mask per field. If we chose the bool-array alternative, keeping the masks from the get-go would be more memory demanding, but storing a few `u64`s is quite alright and we don't need to manage a lazy-loading mechanism.
 
 The `Expression` part is also where possible errors are short-circuited and delegated to the call site (typically `.parse()`).
+
+## Slim `Expression`
+
+The search only ever needs the masks, so `Expression` doesn't keep the parsed tokens. It stores:
+- the normalized text of the expression (e.g. `*/15 9-17 * * 1-5`),
+- one mask per field,
+- a flag saying whether both day fields are restricted (for the day rule).
+
+That brings the struct from 168 bytes (five `Token`s plus the masks) down to 72, plus the text on the heap.
+
+The text is still needed, because masks lose the structure of a field - `*/15` and `0,15,30,45` produce the same mask. It serves three things:
+- `Display` simply prints it,
+- the field accessors (`minute()`, `hour()`, ...) parse their part of it on each call and return a fresh `Token`,
+- the hand-written `Debug` shows those tokens instead of raw bit patterns.
+
+The accessors are cheap but not free. This is the same trade-off `std::path::Path` makes: it stores a string, and methods like `file_name()` or `extension()` scan it on every call, without any prefix in their names. Parsing a field of a few characters is in the same category.
+
+Re-parsing relies on the stored text always being valid and meaning the same as the original. Normalization is stable - parsing the printed form gives back the same masks and the same text - and a test checks exactly that over a set of varied expressions, so the `unwrap()` in the accessors can't fire.
 
 ## Error handling
 

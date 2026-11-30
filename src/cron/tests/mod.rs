@@ -12,4 +12,3 @@ fn raw<T: TimeElement>(s: &str) -> Vec<u8> {
 mod time;
 mod token;
 mod expression;
-mod schedule;

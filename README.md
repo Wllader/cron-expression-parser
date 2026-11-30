@@ -46,12 +46,12 @@ cargo test
 ```
 
 The tests are in `src/cron/tests/`, with one file per source module
-(`time`, `token`, `expression`, `schedule`). To run only part of the suite, pass a
+(`time`, `token`, `expression`). To run only part of the suite, pass a
 filter that matches the test path:
 
 ```sh
 cargo test cron::tests::token             # all token tests
-cargo test cron::tests::schedule::upcoming  # just the Upcoming iterator tests
+cargo test cron::tests::expression::upcoming  # just the Upcoming iterator tests
 cargo test leap_day                       # any test whose name contains "leap_day"
 ```
 

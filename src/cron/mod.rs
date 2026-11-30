@@ -1,7 +1,7 @@
 mod error;
 mod expression;
 mod mask;
-mod schedule;
+mod cursor;
 mod time;
 mod token;
 
