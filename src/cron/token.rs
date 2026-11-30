@@ -61,6 +61,8 @@ impl<T: TimeElement> Display for Token<T> {
             Token::Range(r) => {
                 if r.start() == T::MIN && r.end() == T::MAX {
                     write!(f, "*")?;
+                } else if r.end() == T::MAX && r.step() != 1 {
+                    write!(f, "{}", r.start)?;
                 } else {
                     write!(f, "{}-{}", r.start, r.end)?;
                 };
