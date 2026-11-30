@@ -299,6 +299,87 @@ mod next_since {
         assert_eq!(e("* * * * *").next_since(max - TimeDelta::seconds(30)), None);
         assert_eq!(e("0 * * * *").next_since(max - TimeDelta::minutes(30)), None);
     }
+
+    /// Reference search that steps through days one at a time and checks the day rule
+    /// directly, instead of jumping through a per-month day mask.
+    fn next_since_slow(e: &Expression, since: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        use crate::cron::cursor::Cursor;
+        use chrono::Datelike;
+
+        let (minute, hour, month) = (e.minute().mask(), e.hour().mask(), e.month().mask());
+        let (day_of_month, day_of_week) = (e.day_of_month().mask(), e.day_of_week().mask());
+        let both_days_specified = !e.day_of_month().is_wildcard() && !e.day_of_week().is_wildcard();
+
+        let limit = since.year() + Expression::SEARCH_GAP_YEARS as i32;
+        let mut cursor = since.naive_utc().next_minute()?;
+
+        while cursor.year() <= limit {
+            let Some(m) = month.next_in(cursor.month() as u8) else {
+                cursor = cursor.next_year()?;
+                continue;
+            };
+            if m.get() > cursor.month() as u8 {
+                cursor = cursor.month_start(m)?;
+                continue;
+            }
+
+            let md = day_of_month.contains(cursor.day() as u8);
+            let wd = day_of_week.contains(cursor.weekday().num_days_from_sunday() as u8);
+            let day_matches = if both_days_specified { md || wd } else { md && wd };
+            if !day_matches {
+                cursor = cursor.next_day()?;
+                continue;
+            }
+
+            let Some(h) = hour.next_in(cursor.hour() as u8) else {
+                cursor = cursor.next_day()?;
+                continue;
+            };
+            if h.get() > cursor.hour() as u8 {
+                cursor = cursor.hour_start(h)?;
+            }
+
+            let Some(m) = minute.next_in(cursor.minute() as u8) else {
+                cursor = cursor.next_hour()?;
+                continue;
+            };
+            return Some(cursor.with_minute(m.into())?.and_utc());
+        }
+        None
+    }
+
+    /// The day-mask search must find exactly what stepping through days one at a time finds.
+    #[test]
+    fn day_mask_search_matches_day_stepping_reference() {
+        let days_of_month = ["*", "1", "13", "29", "30", "31", "1,15", "29-31", "*/10", "5-20/3"];
+        let months = ["*", "2", "1,2", "4,6,9,11", "12", "*/5"];
+        let days_of_week = ["*", "0", "1", "5", "6", "1-5", "0,6", "*/2"];
+
+        for dom in days_of_month {
+            for month in months {
+                for dow in days_of_week {
+                    let s = format!("7 9 {dom} {month} {dow}");
+                    let Ok(e) = s.parse::<Expression>() else { continue };
+
+                    let mut since = dt(2023, 1, 1, 0, 0);
+                    for _ in 0..60 {
+                        assert_eq!(e.next_since(since), next_since_slow(&e, since), "{s:?} since {since}");
+                        since += TimeDelta::days(17) + TimeDelta::hours(5) + TimeDelta::minutes(13);
+                    }
+
+                    let mut since = dt(2095, 11, 30, 23, 0);
+                    for _ in 0..40 {
+                        let found = e.next_since(since);
+                        assert_eq!(found, next_since_slow(&e, since), "{s:?} since {since}");
+                        match found {
+                            Some(t) => since = t,
+                            None => break,
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 mod upcoming {

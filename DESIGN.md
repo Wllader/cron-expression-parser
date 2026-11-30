@@ -55,9 +55,25 @@ For a fast lookup, we always try to skip the longest period first. `next_since` 
 
 Since the search goes from coarse to fine, the first time all fields match is the earliest match.
 
-Days are the exception - they are stepped one at a time. Day-of-month and day-of-week are judged together (see the day rule below), so they can't be merged into a single mask to jump over.
+Days need some extra work, because day-of-month and day-of-week are judged together (see the day rule below), and they don't share a numbering. Within one month, though, the weekday of every day follows from the weekday of the 1st:
 
-Iterating over minutes with roll-over would work, but an 8-year search could take over 4 million steps. With jumps, a typical search takes a handful of steps, and even the worst case (stepping through days) stays in the low thousands.
+```
+weekday(d) = (first_weekday + d - 1) mod 7
+```
+
+So for the month the cursor is in, `day_mask` turns the weekday mask into a day-of-month mask:
+
+1. rotate the 7-bit weekday mask right by the weekday of the 1st - bit `i` now means "day `i + 1` falls on an allowed weekday",
+2. repeat that week five times by multiplying with `1 | 1<<7 | 1<<14 | 1<<21 | 1<<28` - the week fits into 7 bits, so the shifted copies never overlap, and the multiplication works like OR-ing them together,
+3. shift it left by one, so bit `d` means day `d`, like in the day-of-month mask,
+4. combine it with the day-of-month mask by the day rule (`|` when both fields are restricted, `&` otherwise),
+5. keep only the days that exist in this month (`1..=num_days_in_month`), so e.g. the 31st never comes up in April.
+
+The result is an ordinary `Mask<DayOfMonth>`, so the day stage jumps with `next_in` like every other field, and a month without a matching day simply carries over into the next one.
+
+Iterating over minutes with roll-over would work, but an 8-year search could take over 4 million steps. With jumps, a search takes under 3 loop iterations on average. The worst case I measured is 25 - `0 0 29 2 *` waiting for the leap day across 2100, which visits a few months in each of the 8 years.
+
+The first version stepped through days one at a time and checked the day rule on each. That version lives on in the tests as a reference, and a test checks that both searches agree across tens of thousands of combinations of expressions and starting times.
 
 My approach is often to build a nice-to-use API from the ground up, which makes implementing algorithms easier down the line. The `next_since` function is such an example - the `Cursor` trait provides the calendar jumps, the masks stored in `Expression` answer the "next allowed value" questions, and the loop itself reads almost like the description above.
 
@@ -75,7 +91,7 @@ The either-one case surprises people, so an example. Starting from December 1st,
 | `0 0 * * 5` | Fri 4 Dec, Fri 11 Dec, Fri 18 Dec, ... | only day-of-week is restricted |
 | `0 0 13 * 5` | Fri 4 Dec, Fri 11 Dec, Sun 13 Dec, Fri 18 Dec, ... | both restricted - the 13th **or** any Friday, not "Friday the 13th" |
 
-This behaviour is implemented in `Expression::day_matches`.
+This rule is applied when building the day mask for a month (`Expression::day_mask`) - the day-of-month and weekday masks are OR-ed when both are restricted, and AND-ed otherwise.
 
 ## Rejecting impossible dates at parse time
 

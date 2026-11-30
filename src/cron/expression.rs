@@ -1,5 +1,5 @@
 use crate::cron;
-use crate::cron::mask::Mask;
+use crate::cron::mask::{Mask, between};
 use crate::cron::cursor::Cursor;
 use crate::cron::{DayOfMonth, DayOfWeek, Hour, Minute, Month, TimeElement};
 use std::iter::FusedIterator;
@@ -69,7 +69,7 @@ impl Expression {
         b
     }
 
-    const SEARCH_GAP_YEARS: u8 = 8;
+    pub(super) const SEARCH_GAP_YEARS: u8 = 8;
     pub fn next_since(&self, since: DateTime) -> Option<DateTime> {
         let limit = since.year() + Self::SEARCH_GAP_YEARS as i32;
         let mut cursor = since.naive_utc().next_minute()?;
@@ -86,8 +86,12 @@ impl Expression {
             }
 
             //? DAY
-            if !self.day_matches(cursor) {
-                cursor = cursor.next_day()?;
+            let Some(d) = self.day_mask(cursor).next_in(cursor.day() as u8) else {
+                cursor = cursor.next_month()?;
+                continue;
+            };
+            if d.get() > cursor.day() as u8 {
+                cursor = cursor.day_start(d)?;
                 continue;
             }
 
@@ -110,11 +114,23 @@ impl Expression {
         None
     }
 
-    fn day_matches(&self, t: NaiveDateTime) -> bool {
-        let md = self.day_of_month.contains(t.day() as u8);
-        let wd = self.day_of_week.contains(t.weekday().num_days_from_sunday() as u8);
+    fn day_mask(&self, t: NaiveDateTime) -> Mask<DayOfMonth> {
+        let k = t.with_day(1).unwrap().weekday().num_days_from_sunday();
+        let w = self.day_of_week.raw_bits();
+        let mut weekday_mask = w >> k;
+        weekday_mask |= w << (7 - k);
+        weekday_mask &= 0b111_1111;
+        weekday_mask *= 1 | 1<<7 | 1<<14 | 1<<21 | 1<<28;
+        weekday_mask <<= 1;
 
-        if self.both_days_specified { md || wd } else { md && wd }
+        let result = if self.both_days_specified {
+            self.day_of_month.raw_bits() | weekday_mask
+        } else {
+            self.day_of_month.raw_bits() & weekday_mask
+        };
+
+        let legalday_mask = between(1, t.num_days_in_month());
+        Mask::from_bits(result & legalday_mask)
     }
 
     pub fn next(&self) -> Option<DateTime> {

@@ -25,3 +25,8 @@ impl<T: TimeElement> Mask<T> {
         (T::MIN..=T::MAX).filter(|i| self.contains(*i)).collect()
     }
 }
+
+pub(crate) fn between(start:u8, end:u8) -> u64 {
+    assert!(start <= end && end < 64);
+    (u64::MAX >> (63 - end)) & (u64::MAX << start)
+}

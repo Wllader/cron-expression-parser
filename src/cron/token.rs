@@ -1,6 +1,6 @@
 use crate::cron;
 use crate::cron::TimeElement;
-use crate::cron::mask::Mask;
+use crate::cron::mask::{Mask, between};
 use std::{num::NonZeroU8, str::FromStr};
 use std::fmt::{Display, Debug};
 
@@ -46,11 +46,6 @@ impl<T: TimeElement> Token<T> {
 
         Mask::from_bits(val)
     }
-}
-
-fn between(start:u8, end:u8) -> u64 {
-    assert!(start <= end && end < 64);
-    (u64::MAX >> (63 - end)) & (u64::MAX << start)
 }
 
 impl<T: TimeElement> Display for Token<T> {
